@@ -1,0 +1,115 @@
+name: flask-ci-cd
+
+on:
+  workflow_dispatch:
+    inputs:
+      image_tag:
+        description: "Docker image tag"
+        required: false
+        default: "manual"
+
+env:
+  IMAGE_NAME: devops-flask-lab
+  REGISTRY: ghcr.io
+
+jobs:
+  validate:
+    name: validate python code
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: checkout repository
+        uses: actions/checkout@v4
+
+      - name: setup python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install -r requirements-dev.txt
+
+      - name: run ruff check
+        run: |
+          ruff check app tests
+
+      - name: run python syntax check
+        run: |
+          python -m compileall app tests
+
+  test:
+    name: run unit tests
+    runs-on: ubuntu-latest
+    needs: validate
+
+    steps:
+      - name: checkout repository
+        uses: actions/checkout@v4
+
+      - name: setup python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install -r requirements-dev.txt
+
+      - name: run pytest
+        run: |
+          pytest -v
+
+  build-scan-push:
+    name: build scan and push docker image
+    runs-on: ubuntu-latest
+    needs: test
+
+    permissions:
+      contents: read
+      packages: write
+      security-events: write
+
+    steps:
+      - name: checkout repository
+        uses: actions/checkout@v4
+
+      - name: set image metadata
+        run: |
+          echo "IMAGE_TAG=${{ github.event.inputs.image_tag }}-${{ github.sha }}" >> $GITHUB_ENV
+          echo "IMAGE_FULL_NAME=${{ env.REGISTRY }}/${{ github.repository_owner }}/${{ env.IMAGE_NAME }}" >> $GITHUB_ENV
+
+      - name: build docker image
+        run: |
+          docker build -t $IMAGE_FULL_NAME:$IMAGE_TAG .
+
+      - name: test docker container
+        run: |
+          docker run -d -p 5000:5000 --name flask-test $IMAGE_FULL_NAME:$IMAGE_TAG
+          sleep 5
+          curl -f http://localhost:5000/health
+          docker stop flask-test
+
+      - name: scan image with trivy
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          image-ref: "${{ env.IMAGE_FULL_NAME }}:${{ env.IMAGE_TAG }}"
+          format: "table"
+          severity: "CRITICAL,HIGH"
+          exit-code: "1"
+          ignore-unfixed: true
+
+      - name: login to ghcr
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: push docker image to ghcr
+        run: |
+          docker push $IMAGE_FULL_NAME:$IMAGE_TAG
