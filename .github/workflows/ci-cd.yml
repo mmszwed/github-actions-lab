@@ -11,6 +11,7 @@ on:
 env:
   IMAGE_NAME: devops-flask-lab
   REGISTRY: ghcr.io
+  PYTHONPATH: .
 
 jobs:
   validate:
@@ -31,6 +32,12 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
           pip install -r requirements-dev.txt
+      
+      - name: debug repository structure
+        run: |
+          pwd
+          ls -la
+          find . -maxdepth 3 -type f
 
       - name: run ruff check
         run: |
@@ -62,7 +69,7 @@ jobs:
 
       - name: run pytest
         run: |
-          pytest -v
+          python -m pytest -v
 
   build-scan-push:
     name: build scan and push docker image
